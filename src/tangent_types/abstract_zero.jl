@@ -32,7 +32,7 @@ Base.:/(z::AbstractZero, ::Any) = z
 
 Base.convert(::Type{T}, x::AbstractZero) where {T<:Number} = zero(T)
 # (::Type{T})(::AbstractZero, ::AbstractZero...) where {T<:Number} = zero(T)
-Base.promote_rule(::Type{<:AbstractZero}, T::Type{<:Number}) = T
+Base.promote_rule(::Type{<:AbstractZero}, ::Type{T}) where {T<:Number} = T
 
 (::Type{Complex})(x::AbstractZero, y::Real) = Complex(false, y)
 (::Type{Complex})(x::Real, y::AbstractZero) = Complex(x, false)
