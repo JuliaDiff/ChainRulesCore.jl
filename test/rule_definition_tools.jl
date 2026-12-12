@@ -7,16 +7,9 @@ macro test_macro_throws(err_expr, expr)
         err = nothing
         try
             @macroexpand($(esc(expr)))
-        catch _err
+        catch err
             # https://github.com/JuliaLang/julia/pull/38379
-            if VERSION >= v"1.7.0-DEV.937"
-                err = _err
-            else
-                # until Julia v1.7
-                # all errors thrown at macro expansion time are LoadErrors, we need to unwrap
-                @assert _err isa LoadError
-                err = _err.error
-            end
+            # Since Julia 1.7, errors are not wrapped in LoadError
         end
         # Reuse `@test_throws` logic
         if err !== nothing
@@ -36,12 +29,30 @@ struct NonDiffCounterExample
     x
 end
 
+struct NonDiffTypeExample
+    x
+end
+
 module NonDiffModuleExample
 nondiff_2_1(x, y) = fill(7.5, 100)[x + y]
 end
 
 @testset "rule_definition_tools.jl" begin
     @testset "@non_differentiable" begin
+        @testset "issue #678: identical pullback objects" begin
+            issue_678_f(::Any) = nothing
+            issue_678_g(::Any) = nothing
+            issue_678_h(::Any...) = nothing
+            @non_differentiable issue_678_f(::Any)
+            @non_differentiable issue_678_g(::Any)
+            @non_differentiable issue_678_h(::Any...)
+            @test (
+                last(rrule(issue_678_f, 0.1)) ===
+                last(rrule(issue_678_g, 0.2)) ===
+                last(rrule(issue_678_h, 0.3))
+            )
+        end
+
         @testset "two input one output function" begin
             nondiff_2_1(x, y) = fill(7.5, 100)[x + y]
             @non_differentiable nondiff_2_1(::Any, ::Any)
@@ -132,9 +143,18 @@ end
 
             # https://github.com/JuliaDiff/ChainRulesCore.jl/issues/213
             # problem was that `@nondiff Foo(x)` was also defining rules for other types.
-            # make sure that isn't happenning
+            # make sure that isn't happening
             @test frule((ZeroTangent(), 1.2), NonDiffCounterExample, 2.0) === nothing
             @test rrule(NonDiffCounterExample, 2.0) === nothing
+
+            # https://github.com/JuliaDiff/ChainRulesCore.jl/issues/713
+            # a more specific hand-written `::Type{T}` rule must not be ambiguous
+            @non_differentiable NonDiffTypeExample(::Any)
+            function ChainRulesCore.rrule(::Type{NonDiffTypeExample}, x::Float64)
+                return NonDiffTypeExample(x), Δ -> (NoTangent(), 2Δ)
+            end
+            @test rrule(NonDiffTypeExample, 2.0)[2](1.2) == (NoTangent(), 2.4)
+            @test rrule(NonDiffTypeExample, 2)[2](1.2) == (NoTangent(), NoTangent())
         end
 
         @testset "Varargs" begin
@@ -213,6 +233,24 @@ end
             res, pullback = rrule(NonDiffModuleExample.nondiff_2_1, 3, 2)
             @test res == 7.5
             @test pullback(4.5) == (NoTangent(), NoTangent(), NoTangent())
+        end
+
+        @testset "interactions with configs" begin
+            struct AllConfig <: RuleConfig{Union{HasForwardsMode,NoReverseMode}} end
+
+            foo_ndc1(x) = string(x)
+            @non_differentiable foo_ndc1(x)
+            @test frule(AllConfig(), (NoTangent(), NoTangent()), foo_ndc1, 2.0) == (string(2.0), NoTangent())
+            r1, pb1 = rrule(AllConfig(), foo_ndc1, 2.0)
+            @test r1 == string(2.0)
+            @test pb1(NoTangent()) == (NoTangent(), NoTangent())
+
+            foo_ndc2(x; y=0) = string(x + y)
+            @non_differentiable foo_ndc2(x)
+            @test frule(AllConfig(), (NoTangent(), NoTangent()), foo_ndc2, 2.0; y=4.0) == (string(6.0), NoTangent())
+            r2, pb2 = rrule(AllConfig(), foo_ndc2, 2.0; y=4.0)
+            @test r2 == string(6.0)
+            @test pb2(NoTangent()) == (NoTangent(), NoTangent())
         end
 
         @testset "Not supported (Yet)" begin

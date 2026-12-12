@@ -128,6 +128,8 @@ ProjectTo(::Any) = identity
 ProjectTo(::AbstractZero) = ProjectTo{NoTangent}()  # Any x::Zero in forward pass makes this one projector,
 (::ProjectTo{NoTangent})(dx) = NoTangent()          # but this is the projection only for nonzero gradients,
 (::ProjectTo{NoTangent})(dx::AbstractZero) = dx     # and this one solves an ambiguity.
+(::ProjectTo{NoTangent})(::InplaceableThunk) = NoTangent() # solves ambiguity, #685
+(::ProjectTo{NoTangent})(::Thunk) = NoTangent() # solves ambiguity, #685
 
 # Also, any explicit construction with fields, where all fields project to zero, itself
 # projects to zero. This simplifies projectors for wrapper types like Diagonal([true, false]).
@@ -166,6 +168,9 @@ ProjectTo(x::Complex{<:Integer}) = ProjectTo(float(x))
 for T in (Float16, Float32, Float64, ComplexF16, ComplexF32, ComplexF64)
     @eval ProjectTo(::$T) = ProjectTo{$T}()
 end
+@static if isdefined(Core, :BFloat16)
+    ProjectTo(::Core.BFloat16) = ProjectTo{Core.BFloat16}()
+end
 
 # In these cases we can just `convert` as we know we are dealing with plain and simple types
 (::ProjectTo{T})(dx::AbstractFloat) where {T<:AbstractFloat} = convert(T, dx)
@@ -181,7 +186,7 @@ end
 (::ProjectTo{T})(dx::Integer) where {T<:Complex{<:AbstractFloat}} = convert(T, dx)
 
 # Other numbers, including e.g. ForwardDiff.Dual and Symbolics.Sym, should pass through.
-# We assume (lacking evidence to the contrary) that it is the right subspace of numebers.
+# We assume (lacking evidence to the contrary) that it is the right subspace of numbers.
 (::ProjectTo{<:Number})(dx::Number) = dx
 
 (project::ProjectTo{<:Real})(dx::Complex) = project(real(dx))
@@ -216,19 +221,9 @@ function ProjectTo(xs::AbstractArray)
     end
 end
 
-function (project::ProjectTo{AbstractArray})(dx::AbstractArray{S,M}) where {S,M}
-    # First deal with shape. The rule is that we reshape to add or remove trivial dimensions
-    # like dx = ones(4,1), where x = ones(4), but throw an error on dx = ones(1,4) etc.
-    dy = if axes(dx) === project.axes
-        dx
-    else
-        for d in 1:max(M, length(project.axes))
-            if size(dx, d) != length(get(project.axes, d, 1))
-                throw(_projection_mismatch(project.axes, size(dx)))
-            end
-        end
-        reshape(dx, project.axes)
-    end
+function (project::ProjectTo{AbstractArray})(dx::AbstractArray{S}) where {S}
+    # First deal with shape:
+    dy = _projection_reshape(project.axes, dx)
     # Then deal with the elements. One projector if AbstractArray{<:Number},
     # or one per element for arrays of anything else, including arrays of arrays:
     dz = if hasproperty(project, :element)
@@ -261,6 +256,25 @@ function (project::ProjectTo{AbstractArray})(dx::Number) # ... so we restore fro
     return fill(project.element(dx))
 end
 
+# Reshape dx to axes_x, adding or removing trivial dimensions like dx = ones(4,1),
+# where x = ones(4), but throw an error on dx = ones(1,4) etc.
+function _projection_reshape(axes_x::Tuple, dx::AbstractArray)
+    return if axes(dx) === axes_x
+        dx
+    elseif axes_x isa Tuple{Vararg{Base.OneTo}} && axes(dx) isa typeof(axes_x)
+        # Same number of `OneTo` axes that are not identical: the sizes differ. Resolved from
+        # the types alone, so inference does not see the type-unstable `reshape` below.
+        throw(_projection_mismatch(axes_x, size(dx)))
+    else
+        for d in 1:max(ndims(dx), length(axes_x))
+            if size(dx, d) != length(get(axes_x, d, 1))
+                throw(_projection_mismatch(axes_x, size(dx)))
+            end
+        end
+        reshape(dx, axes_x)
+    end
+end
+
 function _projection_mismatch(axes_x::Tuple, size_dx::Tuple)
     size_x = map(length, axes_x)
     return DimensionMismatch(
@@ -273,11 +287,11 @@ end
 #####
 
 # Ref
-# Note that Ref is mutable. This causes Zygote to represent its structral tangent not as a NamedTuple,
+# Note that Ref is mutable. This causes Zygote to represent its structural tangent not as a NamedTuple,
 # but as `Ref{Any}((x=val,))`. Here we use a Tangent, there is at present no mutable version, but see
 # https://github.com/JuliaDiff/ChainRulesCore.jl/issues/105
 function ProjectTo(x::Ref)
-    sub = ProjectTo(x[])  # should we worry about isdefined(Ref{Vector{Int}}(), :x)? 
+    sub = ProjectTo(x[])  # should we worry about isdefined(Ref{Vector{Int}}(), :x)?
     return ProjectTo{Tangent{typeof(x)}}(; x=sub)
 end
 (project::ProjectTo{<:Tangent{<:Ref}})(dx::Tangent) = project(Ref(first(backing(dx))))
@@ -325,7 +339,7 @@ function (project::ProjectTo{<:Tangent{<:Tuple}})(dx::Tuple)
     end
     # Here map will fail if the lengths don't match, but gives a much less helpful error:
     dy = map((f, x) -> f(x), project.elements, dx)
-    if all(d -> d isa AbstractZero, dy)
+    if dy isa Tuple{Vararg{AbstractZero}}
         return NoTangent()
     else
         return project_type(project)(dy...)
@@ -378,7 +392,7 @@ function (project::ProjectTo{<:Tangent{<:Tuple}})(dx::AbstractArray)
     end
     dy = reshape(dx, axes(project.elements))  # allows for dx::OffsetArray
     dz = ntuple(i -> project.elements[i](dy[i]), length(project.elements))
-    if all(d -> d isa AbstractZero, dy)
+    if dz isa Tuple{Vararg{AbstractZero}}
         return NoTangent()
     else
         return project_type(project)(dz...)
@@ -430,10 +444,18 @@ end
 
 # Diagonal
 ProjectTo(x::Diagonal) = ProjectTo{Diagonal}(; diag=ProjectTo(x.diag))
-(project::ProjectTo{Diagonal})(dx::AbstractMatrix) = Diagonal(project.diag(diag(dx)))
+function (project::ProjectTo{Diagonal})(dx::AbstractArray)
+    ax = only(project.diag.axes)
+    dy = _projection_reshape((ax, ax), dx)
+    return Diagonal(project.diag(diag(dy)))
+end
 (project::ProjectTo{Diagonal})(dx::Diagonal) = Diagonal(project.diag(dx.diag))
 
 # Symmetric
+function _same_uplo(dx::LinearAlgebra.HermOrSym, uplo::Symbol)
+    return LinearAlgebra.sym_uplo(dx.uplo) === uplo
+end
+_same_uplo(dx, uplo::Symbol) = true
 for (SymHerm, chk, fun) in
     ((:Symmetric, :issymmetric, :transpose), (:Hermitian, :ishermitian, :adjoint))
     @eval begin
@@ -447,7 +469,11 @@ for (SymHerm, chk, fun) in
             dy = project.parent(dx)
             # Here $chk means this is efficient on same-type.
             # If we could mutate dx, then that could speed up action on dx::Matrix.
-            dz = $chk(dy) ? dy : (dy .+ $fun(dy)) ./ 2
+            # Separate returns avoid a type-unstable `dz`, which allocates on Julia 1.10.
+            if $chk(dy) && _same_uplo(dy, project.uplo)
+                return $SymHerm(project.parent(dy), project.uplo)
+            end
+            dz = (dy .+ $fun(dy)) ./ 2
             return $SymHerm(project.parent(dz), project.uplo)
         end
         # This is an example of a subspace which is not a subtype,
@@ -457,8 +483,18 @@ for (SymHerm, chk, fun) in
             sub_one = ProjectTo{project_type(sub)}(;
                 element=sub.element, axes=(sub.axes[1],)
             )
-            return Diagonal(sub_one(dx.diag))
+            return Diagonal(_project_diag(project, sub_one, dx.diag))
         end
+    end
+end
+_project_diag(::ProjectTo{Symmetric}, sub_one, diag) = sub_one(diag)
+function _project_diag(::ProjectTo{Hermitian}, sub_one, diag)
+    dy = sub_one(diag)
+    # The diagonal of a Hermitian matrix is real
+    if eltype(diag) <: Real || eltype(dy) <: Real
+        return dy
+    else
+        return map(y -> oftype(y, real(y)), dy)
     end
 end
 
@@ -480,10 +516,12 @@ end
 # Weird -- not exhaustive!
 # one strategy is to recurse into the struct:
 ProjectTo(x::Bidiagonal{T}) where {T<:Number} = generic_projector(x)
-function (project::ProjectTo{Bidiagonal})(dx::AbstractMatrix)
+function (project::ProjectTo{Bidiagonal})(dx::AbstractArray)
+    ax = only(project.dv.axes)
+    dy = _projection_reshape((ax, ax), dx)
     uplo = LinearAlgebra.sym_uplo(project.uplo)
-    dv = project.dv(diag(dx))
-    ev = project.ev(uplo === :U ? diag(dx, 1) : diag(dx, -1))
+    dv = project.dv(diag(dy))
+    ev = project.ev(uplo === :U ? diag(dy, 1) : diag(dy, -1))
     return Bidiagonal(dv, ev, uplo)
 end
 function (project::ProjectTo{Bidiagonal})(dx::Bidiagonal)
@@ -498,9 +536,11 @@ function (project::ProjectTo{Bidiagonal})(dx::Bidiagonal)
 end
 
 ProjectTo(x::SymTridiagonal{T}) where {T<:Number} = generic_projector(x)
-function (project::ProjectTo{SymTridiagonal})(dx::AbstractMatrix)
-    dv = project.dv(diag(dx))
-    ev = project.ev((diag(dx, 1) .+ diag(dx, -1)) ./ 2)
+function (project::ProjectTo{SymTridiagonal})(dx::AbstractArray)
+    ax = only(project.dv.axes)
+    dy = _projection_reshape((ax, ax), dx)
+    dv = project.dv(diag(dy))
+    ev = project.ev((diag(dy, 1) .+ diag(dy, -1)) ./ 2)
     return SymTridiagonal(dv, ev)
 end
 (project::ProjectTo{SymTridiagonal})(dx::SymTridiagonal) = generic_projection(project, dx)
@@ -515,101 +555,3 @@ function (project::ProjectTo{Tridiagonal})(dx::AbstractArray)
     return Tridiagonal(dy)
 end
 # Note that backing(::Tridiagonal) doesn't work, https://github.com/JuliaDiff/ChainRulesCore.jl/issues/392
-
-#####
-##### `SparseArrays`
-#####
-
-using SparseArrays
-# Word from on high is that we should regard all un-stored values of sparse arrays as
-# structural zeros. Thus ProjectTo needs to store nzind, and get only those.
-# This implementation very naiive, can probably be made more efficient.
-
-function ProjectTo(x::SparseVector{T}) where {T<:Number}
-    return ProjectTo{SparseVector}(;
-        element=ProjectTo(zero(T)), nzind=x.nzind, axes=axes(x)
-    )
-end
-function (project::ProjectTo{SparseVector})(dx::AbstractArray)
-    dy = if axes(dx) == project.axes
-        dx
-    else
-        if size(dx, 1) != length(project.axes[1])
-            throw(_projection_mismatch(project.axes, size(dx)))
-        end
-        reshape(dx, project.axes)
-    end
-    nzval = map(i -> project.element(dy[i]), project.nzind)
-    return SparseVector(length(dx), project.nzind, nzval)
-end
-function (project::ProjectTo{SparseVector})(dx::SparseVector)
-    if size(dx) != map(length, project.axes)
-        throw(_projection_mismatch(project.axes, size(dx)))
-    end
-    # When sparsity pattern is unchanged, all the time is in checking this,
-    # perhaps some simple hash/checksum might be good enough?
-    samepattern = project.nzind == dx.nzind
-    # samepattern = length(project.nzind) == length(dx.nzind)
-    if eltype(dx) <: project_type(project.element) && samepattern
-        return dx
-    elseif samepattern
-        nzval = map(project.element, dx.nzval)
-        SparseVector(length(dx), dx.nzind, nzval)
-    else
-        nzind = project.nzind
-        # Or should we intersect? Can this exploit sorting?
-        # nzind = intersect(project.nzind, dx.nzind)
-        nzval = map(i -> project.element(dx[i]), nzind)
-        return SparseVector(length(dx), nzind, nzval)
-    end
-end
-
-function ProjectTo(x::SparseMatrixCSC{T}) where {T<:Number}
-    return ProjectTo{SparseMatrixCSC}(;
-        element=ProjectTo(zero(T)),
-        axes=axes(x),
-        rowval=rowvals(x),
-        nzranges=nzrange.(Ref(x), axes(x, 2)),
-        colptr=x.colptr,
-    )
-end
-# You need not really store nzranges, you can get them from colptr -- TODO
-# nzrange(S::AbstractSparseMatrixCSC, col::Integer) = getcolptr(S)[col]:(getcolptr(S)[col+1]-1)
-function (project::ProjectTo{SparseMatrixCSC})(dx::AbstractArray)
-    dy = if axes(dx) == project.axes
-        dx
-    else
-        if size(dx) != (length(project.axes[1]), length(project.axes[2]))
-            throw(_projection_mismatch(project.axes, size(dx)))
-        end
-        reshape(dx, project.axes)
-    end
-    nzval = Vector{project_type(project.element)}(undef, length(project.rowval))
-    k = 0
-    for col in project.axes[2]
-        for i in project.nzranges[col]
-            row = project.rowval[i]
-            val = dy[row, col]
-            nzval[k += 1] = project.element(val)
-        end
-    end
-    m, n = map(length, project.axes)
-    return SparseMatrixCSC(m, n, project.colptr, project.rowval, nzval)
-end
-
-function (project::ProjectTo{SparseMatrixCSC})(dx::SparseMatrixCSC)
-    if size(dx) != map(length, project.axes)
-        throw(_projection_mismatch(project.axes, size(dx)))
-    end
-    samepattern = dx.colptr == project.colptr && dx.rowval == project.rowval
-    # samepattern = length(dx.colptr) == length(project.colptr) && dx.colptr[end] == project.colptr[end]
-    if eltype(dx) <: project_type(project.element) && samepattern
-        return dx
-    elseif samepattern
-        nzval = map(project.element, dx.nzval)
-        m, n = size(dx)
-        return SparseMatrixCSC(m, n, dx.colptr, dx.rowval, nzval)
-    else
-        invoke(project, Tuple{AbstractArray}, dx)
-    end
-end

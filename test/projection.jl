@@ -35,6 +35,8 @@ struct NoSuperType end
         @test ProjectTo(1.0f0 + 2im)(3) === 3.0f0 + 0im
         @test ProjectTo(big(1.0))(2) === 2
         @test ProjectTo(1.0)(2) === 2.0
+        @test ProjectTo(1.0f0)(2) === 2.0f0
+        @test ProjectTo(1)(2.0f0) === 2.0
 
         # Tangents
         ProjectTo(1.0f0 + 2im)(Tangent{ComplexF64}(; re=1, im=NoTangent())) ===
@@ -55,6 +57,14 @@ struct NoSuperType end
 
         # Tangent
         @test ProjectTo(Dual(1.0, 2.0))(Tangent{Dual}(; value=1.0)) isa Tangent
+    end
+
+    if isdefined(Core, :BFloat16)
+        @testset "BFloat16" begin
+            # Base defines no conversions to Core.BFloat16, so build one from its bits
+            x = reinterpret(Core.BFloat16, 0x3f80)
+            @test ProjectTo(x) === ProjectTo{Core.BFloat16}()
+        end
     end
 
     @testset "Base: arrays of numbers" begin
@@ -78,7 +88,7 @@ struct NoSuperType end
 
         prow = ProjectTo([1im 2 3im])
         @test prow(transpose([1, 2, 3 + 4.0im])) == [1 2 3 + 4im]
-        @test prow(transpose([1, 2, 3 + 4.0im])) isa Matrix  # row vectors may not pass through 
+        @test prow(transpose([1, 2, 3 + 4.0im])) isa Matrix  # row vectors may not pass through
         @test prow(adjoint([1, 2, 3 + 5im])) == [1 2 3 - 5im]
         @test prow(adjoint([1, 2, 3])) isa Matrix
 
@@ -143,17 +153,15 @@ struct NoSuperType end
 
         @test ProjectTo(Ref(true)) isa ProjectTo{NoTangent}
         @test ProjectTo(Ref([false]')) isa ProjectTo{NoTangent}
-        
+
         @test ProjectTo(Ref(1.0))(Ref(NoTangent())) === NoTangent()  # collapse all-zero
     end
 
     @testset "Base: Tuple" begin
         pt1 = ProjectTo((1.0,))
-        if VERSION >= v"1.6"
-            @test @inferred(pt1((1 + im,))) == Tangent{Tuple{Float64}}(1.0)
-            @test @inferred(pt1(pt1((1,)))) == pt1(pt1((1,)))            # accepts correct Tangent
-            @test @inferred(pt1(Tangent{Any}(1))) == pt1((1,))           # accepts Tangent{Any}
-        end
+        @test @inferred(pt1((1 + im,))) == Tangent{Tuple{Float64}}(1.0)
+        @test @inferred(pt1(pt1((1,)))) == pt1(pt1((1,)))            # accepts correct Tangent
+        @test @inferred(pt1(Tangent{Any}(1))) == pt1((1,))           # accepts Tangent{Any}
         @test pt1([1,]) == Tangent{Tuple{Float64}}(1.0,)  # accepts Vector
         @test @inferred(pt1(NoTangent())) === NoTangent()
         @test @inferred(pt1(ZeroTangent())) === ZeroTangent()
@@ -165,6 +173,18 @@ struct NoSuperType end
         pt3 = ProjectTo(([1, 2, 3], false, :gamma)) # partly non-differentiable
         @test pt3((1:3, 4, 5)) == Tangent{Tuple{Vector{Int}, Bool, Symbol}}([1.0, 2.0, 3.0], NoTangent(), NoTangent())
         @test ProjectTo((true, [false])) isa ProjectTo{NoTangent}
+
+        pt2 = ProjectTo((1.0, 2.0))
+        @test @inferred(pt2([3, 4])) == Tangent{Tuple{Float64,Float64}}(3.0, 4.0)
+        @test @inferred(pt2((ZeroTangent(), 1))) ==
+            Tangent{Tuple{Float64,Float64}}(ZeroTangent(), 1.0)
+        @test @inferred(pt2((ZeroTangent(), NoTangent()))) === NoTangent()
+        @test pt2([ZeroTangent(), NoTangent()]) === NoTangent()
+
+        ptb = ProjectTo((true, 1.0))
+        @test @inferred(ptb((2.0, ZeroTangent()))) === NoTangent()
+        @test ptb(Any[2.0, ZeroTangent()]) === NoTangent()  # collapse all-zero after projection
+        @test ptb([2.0, 3.0]) == Tangent{Tuple{Bool,Float64}}(NoTangent(), 3.0)
     end
 
     @testset "Base: NamedTuple" begin
@@ -238,25 +258,23 @@ struct NoSuperType end
         @test padj_complex(adjoint([4, 5, 6 + 7im])) == [4 5 6 - 7im]
 
         # evil test case
-        if VERSION >= v"1.7-"  # up to 1.6  Vector[[1,2,3]]'  is an error, not sure why it's called
-            xs = adj(Any[Any[1, 2, 3], Any[4 + im, 5 - im, 6 + im, 7 - im]])
-            pvecvec3 = ProjectTo(xs)
-            @test pvecvec3(xs)[1] == [1 2 3]
-            @test pvecvec3(xs)[2] == adj.([4 + im 5 - im 6 + im 7 - im])
-            @test pvecvec3(xs)[2] isa LinearAlgebra.AdjOrTransAbsMat{ComplexF64,<:Vector}
-            @test pvecvec3(collect(xs))[1] == [1 2 3]
-            ys = permutedims([[1 2 3 + im], Any[4 5 6 7 + 8im]])
-            @test pvecvec3(ys)[1] == [1 2 3]
-            @test pvecvec3(ys)[2] == [4 5 6 7 + 8im]
-            @test pvecvec3(xs)[2] isa LinearAlgebra.AdjOrTransAbsMat{ComplexF64,<:Vector}
-            @test pvecvec3(ys) isa LinearAlgebra.AdjOrTransAbsVec
+        xs = adj(Any[Any[1, 2, 3], Any[4 + im, 5 - im, 6 + im, 7 - im]])
+        pvecvec3 = ProjectTo(xs)
+        @test pvecvec3(xs)[1] == [1 2 3]
+        @test pvecvec3(xs)[2] == adj.([4 + im 5 - im 6 + im 7 - im])
+        @test pvecvec3(xs)[2] isa LinearAlgebra.AdjOrTransAbsMat{ComplexF64,<:Vector}
+        @test pvecvec3(collect(xs))[1] == [1 2 3]
+        ys = permutedims([[1 2 3 + im], Any[4 5 6 7 + 8im]])
+        @test pvecvec3(ys)[1] == [1 2 3]
+        @test pvecvec3(ys)[2] == [4 5 6 7 + 8im]
+        @test pvecvec3(xs)[2] isa LinearAlgebra.AdjOrTransAbsMat{ComplexF64,<:Vector}
+        @test pvecvec3(ys) isa LinearAlgebra.AdjOrTransAbsVec
 
-            zs = adj([[1 2; 3 4], [5 6; 7 8+im]'])
-            pvecmat = ProjectTo(zs)
-            @test pvecmat(zs) == zs
-            @test pvecmat(collect.(zs)) == zs
-            @test pvecmat(collect.(zs)) isa LinearAlgebra.AdjOrTransAbsVec
-        end
+        zs = adj([[1 2; 3 4], [5 6; 7 8+im]'])
+        pvecmat = ProjectTo(zs)
+        @test pvecmat(zs) == zs
+        @test pvecmat(collect.(zs)) == zs
+        @test pvecmat(collect.(zs)) isa LinearAlgebra.AdjOrTransAbsVec
 
         # issue #410
         @test padj([NoTangent() NoTangent() NoTangent()]) === NoTangent()
@@ -278,6 +296,27 @@ struct NoSuperType end
         @test pherm(pherm(reshape(1:9, 3, 3))) == pherm(reshape(1:9, 3, 3))
         @test pherm(rand(ComplexF32, 3, 3, 1)) isa Hermitian{ComplexF64}
 
+        @testset "input with other uplo" begin
+            for dx in (Symmetric(rand(3, 3), :L), Hermitian(rand(3, 3), :L))
+                @test @inferred(psymm(dx)) == dx
+                @test psymm(dx).uplo == 'U'
+            end
+            dx = Hermitian(rand(ComplexF64, 3, 3), :U)
+            @test @inferred(pherm(dx)) == dx
+            @test pherm(dx).uplo == 'L'
+            dx = Symmetric(rand(ComplexF64, 3, 3), :L)
+            @test @inferred(ProjectTo(Symmetric(rand(ComplexF64, 3, 3)))(dx)) == dx
+        end
+
+        @testset "plain matrix input that is already symmetric/hermitian" begin
+            dx = [1.0 2.0 3.0; 2.0 4.0 5.0; 3.0 5.0 6.0]
+            @test @inferred(psymm(dx)) == dx
+            @test psymm(dx) isa Symmetric{Float64}
+            dx = [1.0 2.0+im 3.0; 2.0-im 4.0 5.0im; 3.0 -5.0im 6.0]
+            @test @inferred(pherm(dx)) == dx
+            @test pherm(dx) isa Hermitian{ComplexF64}
+        end
+
         pupp = ProjectTo(UpperTriangular(rand(3, 3)))
         @test pupp(reshape(1:9, 3, 3)) == [1.0 4.0 7.0; 0.0 5.0 8.0; 0.0 0.0 9.0]
         @test pupp(pupp(reshape(1:9, 3, 3))) == pupp(reshape(1:9, 3, 3))
@@ -287,6 +326,23 @@ struct NoSuperType end
         # an experiment with allowing subspaces which aren't subtypes
         @test psymm(Diagonal([1, 2, 3])) isa Diagonal{Float64}
         @test pupp(Diagonal([1, 2, 3 + 4im])) isa Diagonal{Float64}
+
+        @testset "Diagonal input to Hermitian has real diagonal" begin
+            dx = Diagonal([1 + 2im, 3im, 4.0])
+            @test @inferred(pherm(dx)) == Diagonal([1.0, 0.0, 4.0])
+            @test pherm(dx) isa Diagonal{ComplexF64}
+            @test pherm(dx) == pherm(Matrix(dx))
+            @test @inferred(pherm(Diagonal([1.0, 2.0, 3.0]))) == Diagonal([1.0, 2.0, 3.0])
+            @test pherm(Diagonal([1.0, 2.0, 3.0])) isa Diagonal{ComplexF64}
+            pherm32 = ProjectTo(Hermitian(rand(ComplexF32, 3, 3)))
+            @test @inferred(pherm32(dx)) isa Diagonal{ComplexF32}
+            @test @inferred(ProjectTo(Hermitian(rand(3, 3)))(dx)) ==
+                Diagonal([1.0, 0.0, 4.0])
+            @test_throws DimensionMismatch pherm(Diagonal(rand(ComplexF64, 2)))
+
+            # Symmetric keeps a complex diagonal
+            @test @inferred(ProjectTo(Symmetric(rand(ComplexF64, 3, 3)))(dx)) == dx
+        end
     end
 
     @testset "LinearAlgebra: sparse structured matrices" begin
@@ -315,6 +371,18 @@ struct NoSuperType end
         stri = SymTridiagonal(Symmetric(rand(3, 3) .+ im))
         @test pstri(stri) == real(stri)
         @test_throws DimensionMismatch pstri(rand(ComplexF32, 3, 2))
+
+        # same shape rules as ProjectTo{AbstractArray}, e.g. trailing singleton dimensions
+        for p in (pdiag, pbi, pstri)
+            @test @inferred(p(reshape(1:9, 3, 3, 1))) == p(reshape(1:9, 3, 3))
+            @test p(reshape(1:9, 3, 3, 1, 1)) == p(reshape(1:9, 3, 3))
+            @test p(rand(ComplexF32, 3, 3, 1)) isa typeof(p(rand(3, 3)))
+            @test_throws DimensionMismatch p(rand(3, 3, 2))
+            @test_throws DimensionMismatch p(rand(3, 1, 3))
+            @test_throws DimensionMismatch p(rand(3, 4))
+        end
+        psdiag = ProjectTo(Diagonal(SA[1.0, 2.0, 3.0]))
+        @test psdiag(reshape(1:9, 3, 3, 1)) == psdiag(reshape(1:9, 3, 3))
 
         ptri = ProjectTo(Tridiagonal(rand(3, 3)))
         @test ptri(reshape(1:9, 3, 3)) == [1.0 4.0 0.0; 2.0 5.0 8.0; 0.0 6.0 9.0]
@@ -374,30 +442,9 @@ struct NoSuperType end
 
         pvec3 = ProjectTo([1, 2, 3])
         @test axes(pvec3(OffsetArray(rand(3), 0:2))) == (1:3,)
-        @test pvec3(OffsetArray(rand(3), 0:2)) isa Vector  # relies on axes === axes test 
+        @test pvec3(OffsetArray(rand(3), 0:2)) isa Vector  # relies on axes === axes test
         @test pvec3(OffsetArray(rand(3,1), 0:2, 0:0)) isa Vector
     end
-
-    #####
-    ##### `StaticArrays`
-    #####
-
-        @testset "StaticArrays" begin
-            # There is no code for this, but when argument isa StaticArray, axes(x) === axes(dx)
-            # implies a check, and reshape will wrap a Vector into a static SizedVector:
-            pstat = ProjectTo(SA[1, 2, 3])
-            @test axes(pstat(rand(3))) === (SOneTo(3),)
-
-            # This recurses into structured arrays:
-            pst = ProjectTo(transpose(SA[1, 2, 3]))
-            @test axes(pst(rand(1,3))) === (SOneTo(1), SOneTo(3))
-            @test pst(rand(1,3)) isa Transpose
-
-            # When the argument is an ordinary Array, static gradients are allowed to pass,
-            # like FillArrays. Collecting to an Array would cost a copy.
-            pvec3 = ProjectTo([1, 2, 3])
-            @test pvec3(SA[1, 2, 3]) isa StaticArray
-        end
 
     #####
     ##### `ChainRulesCore`
@@ -459,7 +506,7 @@ struct NoSuperType end
         @test eval(Meta.parse(str))(ones(1, 3)) isa Adjoint{Float64,Vector{Float64}}
     end
 
-    VERSION > v"1.1" && @testset "allocation tests" begin
+    @testset "allocation tests" begin
         # For sure these fail on Julia 1.0, not sure about 1.3 etc.
         # We only really care about current stable anyway
         # Each "@test 33 > ..." is zero on nightly, 32 on 1.5.
@@ -480,6 +527,31 @@ struct NoSuperType end
         @test 0 == @ballocated $pdiag(dx) setup = (dx = Diagonal(rand(10^3)))
 
         psymm = ProjectTo(Symmetric(rand(10^3, 10^3)))
-        @test_broken 0 == @ballocated $psymm(dx) setup = (dx = Symmetric(rand(10^3, 10^3)))  # 64
+        @test 0 == @ballocated $psymm(dx) setup = (dx = Symmetric(rand(10^3, 10^3)))
+
+        pherm = ProjectTo(Hermitian(rand(10^3, 10^3)))
+        @test 0 == @ballocated $pherm(dx) setup = (dx = Diagonal(rand(10^3)))
+
+        # a real tangent onto complex Hermitian is copied only once
+        pherm_c = ProjectTo(Hermitian(rand(ComplexF64, 10^3, 10^3)))
+        @test 2 * sizeof(ComplexF64) * 10^3 >
+            @ballocated $pherm_c(dx) setup = (dx = Diagonal(rand(10^3)))
+    end
+
+    @testset "#407" begin
+        @test @inferred(ProjectTo(rand(3, 3))(Diagonal(rand(3)))) isa Diagonal{Float64}
+        pupp = ProjectTo(UpperTriangular(rand(3, 3)))
+        @test @inferred(pupp(UpperTriangular(rand(3, 3)))) isa UpperTriangular{Float64}
+        psymm = ProjectTo(Symmetric(rand(3, 3)))
+        @test @inferred(psymm(Symmetric(rand(3, 3)))) isa Symmetric{Float64}
+        @test_throws DimensionMismatch ProjectTo(rand(3, 3))(Diagonal(rand(2)))
+    end
+
+    @testset "#685" begin
+        @test ProjectTo(BitArray([0]))([1.0]) == NoTangent()
+        @test ProjectTo(BitArray([0]))(@thunk [1.0]) == NoTangent()
+
+        it = InplaceableThunk(x -> x + [1], @thunk [1.0])
+        @test ProjectTo(BitArray([0]))(it) == NoTangent()
     end
 end

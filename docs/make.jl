@@ -27,7 +27,7 @@ makedocs(;
     modules=[ChainRulesCore],
     format=Documenter.HTML(;
         prettyurls=false,
-        assets=[indigo],
+        assets=[indigo, "assets/favicon.ico"],
         mathengine=MathJax3(
             Dict(
                 :tex => Dict(
@@ -45,7 +45,7 @@ makedocs(;
         ),
     ),
     sitename="ChainRules",
-    authors="Jarrett Revels and other contributors",
+    authors="Frames White and other contributors",
     pages=[
         "Introduction" => "index.md",
         "How to use ChainRules as a rule author" => [
@@ -61,6 +61,7 @@ makedocs(;
                 "`@opt_out`" => "rule_author/superpowers/opt_out.md",
                 "`RuleConfig`" => "rule_author/superpowers/ruleconfig.md",
                 "Gradient accumulation" => "rule_author/superpowers/gradient_accumulation.md",
+                "Mutation Support (experimental)" => "rule_author/superpowers/mutation_support.md",
             ],
             "Converting ZygoteRules.@adjoint to rrules" => "rule_author/converting_zygoterules.md",
             "Tips for making your package work with AD" => "rule_author/tips_for_packages.md",
@@ -68,7 +69,7 @@ makedocs(;
         ],
         "How to support ChainRules rules as an AD package author" => [
             "Usage in AD" => "ad_author/use_in_ad_system.md",
-            "Suport calling back into ADs" => "ad_author/call_back_into_ad.md",
+            "Support calling back into ADs" => "ad_author/call_back_into_ad.md",
             "Support opting out of rules" => "ad_author/opt_out.md",
         ],
         "The maths" => [
@@ -85,7 +86,6 @@ makedocs(;
         "FAQ" => "FAQ.md",
         "API" => "api.md",
     ],
-    strict=true,
     checkdocs=:exports,
 )
 

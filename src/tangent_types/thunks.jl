@@ -1,3 +1,7 @@
+# Disable thunks for 2nd order AD.
+_usethunks() = true
+rrule(::typeof(_usethunks)) = false, Returns((NoTangent(),))
+
 abstract type AbstractThunk <: AbstractTangent end
 
 struct MutateThunkException <: Exception end
@@ -141,7 +145,11 @@ macro thunk(body)
     # Basically `:(Thunk(() -> $(esc(body))))` but use the location where it is defined.
     # so we get useful stack traces if it errors.
     func = Expr(:->, Expr(:tuple), Expr(:block, __source__, body))
-    return :(Thunk($(esc(func))))
+    return quote
+        _usethunks() ?
+            Thunk($(esc(func))) :
+            $(esc(body))
+    end
 end
 
 """
@@ -162,6 +170,7 @@ Base.transpose(x::AbstractThunk) = @thunk(transpose(unthunk(x)))
 
 """
     Thunk(()->v)
+
 A thunk is a deferred computation.
 It wraps a zero argument closure that when invoked returns a tangent.
 `@thunk(v)` is a macro that expands into `Thunk(()->v)`.
@@ -170,17 +179,16 @@ To evaluate the wrapped closure, call [`unthunk`](@ref) which is a no-op when th
 argument is not a `Thunk`.
 
 ```jldoctest
-julia> t = @thunk(3)
-Thunk(var"#4#5"())
+julia> t = @thunk(3);
 
 julia> unthunk(t)
 3
 ```
 
 ### When to `@thunk`?
-When writing `rrule`s (and to a lesser exent `frule`s), it is important to `@thunk`
+When writing `rrule`s (and to a lesser extent `frule`s), it is important to `@thunk`
 appropriately.
-Propagation rules that return multiple derivatives may not have all deriviatives used.
+Propagation rules that return multiple derivatives may not have all derivatives used.
  By `@thunk`ing the work required for each derivative, they then compute only what is needed.
 
 #### How do thunks prevent work?
@@ -223,7 +231,7 @@ Base.convert(::Type{<:Thunk}, a::AbstractZero) = @thunk(a)
 A wrapper for a `Thunk`, that allows it to define an inplace `add!` function.
 
 `add!` should be defined such that: `ithunk.add!(Δ) = Δ .+= ithunk.val`
-but it should do this more efficently than simply doing this directly.
+but it should do this more efficiently than simply doing this directly.
 (Otherwise one can just use a normal `Thunk`).
 
 Most operations on an `InplaceableThunk` treat it just like a normal `Thunk`;
@@ -232,6 +240,12 @@ and destroy its inplacability.
 struct InplaceableThunk{T<:Thunk,F} <: AbstractThunk
     add!::F
     val::T
+
+    function InplaceableThunk(add!::F, val::T) where {F, T}
+        _usethunks() ?
+            new{T, F}(add!, val) :
+            val
+    end
 end
 
 unthunk(x::InplaceableThunk) = unthunk(x.val)

@@ -56,9 +56,6 @@ is_inplaceable_destination(::Any) = false
 is_inplaceable_destination(::Array) = true
 is_inplaceable_destination(:: Array{<:Integer}) = false
 
-is_inplaceable_destination(::SparseVector) = true
-is_inplaceable_destination(::SparseMatrixCSC) = true
-
 function is_inplaceable_destination(x::SubArray)
     alpha = is_inplaceable_destination(parent(x))
     beta = x.indices isa Tuple{Vararg{Union{Integer, Base.Slice, UnitRange}}}
@@ -96,8 +93,7 @@ function Base.showerror(io::IO, err::BadInplaceException)
 
     if err.accumuland == err.returned_value
         println(
-            io,
-            "Which in this case happenned to be equal. But they are not the same object.",
+            io, "Which in this case happened to be equal. But they are not the same object."
         )
     end
 end

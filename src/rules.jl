@@ -3,7 +3,9 @@
 
 Expressing the output of `f(x...)` as `Ω`, return the tuple:
 
-    (Ω, ΔΩ)
+```julia
+(Ω, ΔΩ)
+```
 
 The second return value is the tangent w.r.t. the output.
 
@@ -16,11 +18,10 @@ unary input, unary output scalar function:
 ```jldoctest frule
 julia> dself = NoTangent();
 
-julia> x = rand()
-0.8236475079774124
+julia> x = 1.23456;
 
 julia> sinx, Δsinx = frule((dself, 1), sin, x)
-(0.7336293678134624, 0.6795498147167869)
+(0.9440031218347901, 0.3299365180851773)
 
 julia> sinx == sin(x)
 true
@@ -44,12 +45,12 @@ julia> Δsincosx[2] == -sin(x)
 true
 ```
 
-Note that techically speaking julia does not have multiple output functions, just functions
+Note that technically speaking julia does not have multiple output functions, just functions
 that return a single output that is iterable, like a `Tuple`.
 So this is actually a [`Tangent`](@ref):
 ```jldoctest frule
 julia> Δsincosx
-Tangent{Tuple{Float64, Float64}}(0.6795498147167869, -0.7336293678134624)
+Tangent{Tuple{Float64, Float64}}(0.3299365180851773, -0.9440031218347901)
 ```
 
 The optional [`RuleConfig`](@ref) option allows specifying frules only for AD systems that
@@ -84,7 +85,9 @@ end
 Expressing `x` as the tuple `(x₁, x₂, ...)` and the output tuple of `f(x...)`
 as `Ω`, return the tuple:
 
-    (Ω, (Ω̄₁, Ω̄₂, ...) -> (s̄elf, x̄₁, x̄₂, ...))
+```julia
+(Ω, (Ω̄₁, Ω̄₂, ...) -> (s̄elf, x̄₁, x̄₂, ...))
+```
 
 Where the second return value is the the propagation rule or pullback.
 It takes in cotangents corresponding to the outputs (`x̄₁, x̄₂, ...`),
@@ -146,7 +149,7 @@ end
 const NO_RRULE_DOC = """
     no_rrule
 
-This is an piece of infastructure supporting opting out of [`rrule`](@ref).
+This is an piece of infrastructure supporting opting out of [`rrule`](@ref).
 It follows the signature for `rrule` exactly.
 A collection of type-tuples is stored in its method-table.
 If something has this defined, it means that it must having a must also have a `rrule`, 
@@ -165,7 +168,7 @@ note: when the text below says methods `==` it actually means:
 
 To decide if should opt-out using this mechanism.
  - find the most specific method of `rrule` and `no_rule` e.g with `Base.which`
-  - if the method of `no_rrule` `==` the method of `rrule`, then should opt-out
+ - if the method of `no_rrule` `==` the method of `rrule`, then should opt-out
 
 To just ignore the fact that rules can be opted-out from, and that some rules thus return
 `nothing`, then filter the list of methods of `rrule` to remove those that are `==` to ones

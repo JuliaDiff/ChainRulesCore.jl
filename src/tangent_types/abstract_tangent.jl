@@ -3,6 +3,8 @@
 #####
 
 """
+    AbstractTangent
+
 The subtypes of `AbstractTangent` define a custom \"algebra\" for chain
 rule evaluation that attempts to factor various features like complex derivative
 support, broadcast fusion, zero-elision, etc. into nicely separated parts.
@@ -38,3 +40,6 @@ abstract type AbstractTangent end
 Base.:+(x::AbstractTangent) = x
 
 @inline Base.conj(x::AbstractTangent) = x
+
+Base.:/(x::AbstractTangent, y) = x * inv(y)
+Base.:\(x, y::AbstractTangent) = inv(x) * y
