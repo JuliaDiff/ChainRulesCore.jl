@@ -424,15 +424,19 @@ struct NoSuperType end
         for dx in (duals, sparse(duals))
             projected = ProjectTo(pattern)(dx)
             @test eltype(projected) === Dual{Float32}
-            @test projected.colptr == pattern.colptr
+            @test SparseArrays.getcolptr(projected) == SparseArrays.getcolptr(pattern)
             @test rowvals(projected) == rowvals(pattern)
             @test nonzeros(projected) == [duals[2, 1], duals[1, 3]]
         end
 
-        empty = ProjectTo(spzeros(Float32, 2, 3))(duals)
-        @test size(empty) == size(pattern)
-        @test isempty(nonzeros(empty))
-        @test eltype(empty) === Dual{Float32}
+        p_empty = ProjectTo(spzeros(Float32, 2, 3))
+        for dx in (duals, Matrix{Real}(duals))
+            projected = p_empty(dx)
+            @test size(projected) == size(pattern)
+            @test iszero(nnz(projected))
+            # Same element type as for dense arrays
+            @test eltype(projected) === eltype(ProjectTo(zeros(Float32, 0))(similar(dx, 0)))
+        end
 
         @test eltype(ProjectTo(pattern)(Matrix{Real}(duals))) === Dual{Float32}
         mixed = Matrix{Real}(duals)

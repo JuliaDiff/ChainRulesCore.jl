@@ -55,12 +55,11 @@ function ChainRulesCore.ProjectTo(x::SparseMatrixCSC{T}) where {T<:Number}
         element=ProjectTo(zero(T)),
         axes=axes(x),
         rowval=rowvals(x),
-        nzranges=nzrange.(Ref(x), axes(x, 2)),
+        # Column index of every stored entry, so that projection can `map` over them
+        colval=[col for col in axes(x, 2) for _ in nzrange(x, col)],
         colptr=x.colptr,
     )
 end
-# You need not really store nzranges, you can get them from colptr -- TODO
-# nzrange(S::AbstractSparseMatrixCSC, col::Integer) = getcolptr(S)[col]:(getcolptr(S)[col+1]-1)
 function (project::ProjectTo{SparseMatrixCSC})(dx::AbstractArray)
     dy = if axes(dx) == project.axes
         dx
@@ -70,21 +69,9 @@ function (project::ProjectTo{SparseMatrixCSC})(dx::AbstractArray)
         end
         reshape(dx, project.axes)
     end
-    T = Base.promote_op(project.element, eltype(dy))
-    nzval = Vector{T}(undef, length(project.rowval))
-    k = 0
-    for col in project.axes[2]
-        for i in project.nzranges[col]
-            row = project.rowval[i]
-            val = dy[row, col]
-            nzval[k += 1] = project.element(val)
-        end
-    end
-    if !isconcretetype(T)
-        # Narrow abstract element types using the values actually projected.
-        nzval =
-            isempty(nzval) ? Vector{project_type(project.element)}() : map(identity, nzval)
-    end
+    # As for dense arrays, `map` determines the element type from the projected values,
+    # so e.g. `ForwardDiff.Dual`s are not converted to the primal's element type (#648)
+    nzval = map((row, col) -> project.element(dy[row, col]), project.rowval, project.colval)
     m, n = map(length, project.axes)
     return SparseMatrixCSC(m, n, project.colptr, project.rowval, nzval)
 end
