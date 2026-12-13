@@ -664,7 +664,8 @@ function strong_mul(x, y)
     # `*` already handles non-`Number` partials (without unthunking `y`)
     x isa Number || return x * y
     y = unthunk(y)
-    return y isa Number && iszero(y) ? zero(x) * y : x * y
+    # Select the partial before multiplying: a single (e.g., complex) multiplication
+    return (y isa Number && iszero(y) ? zero(x) : x) * y
 end
 
 """
@@ -676,5 +677,5 @@ Compute `muladd(x, y, z)`, treating a zero `y` as a strong zero: the product is 
 function strong_muladd(x, y, z)
     x isa Number || return muladd(x, y, z)
     y = unthunk(y)
-    return y isa Number && iszero(y) ? muladd(zero(x), y, z) : muladd(x, y, z)
+    return muladd(y isa Number && iszero(y) ? zero(x) : x, y, z)
 end
