@@ -319,7 +319,7 @@ function propagation_expr(Δs, ∂s, _conj=false, proj=identity)
     # Zero (co)tangents are strong zeros: avoids NaNs from non-finite partials
     init_expr = :(strong_mul($∂s_1, $Δs_1))
     summed_∂_mul_Δs = foldl(_∂s_Δs_tail; init=init_expr) do ex, (∂s_i, Δs_i)
-        :(strong_muladd($∂s_i, $Δs_i, $ex))
+        return :(strong_muladd($∂s_i, $Δs_i, $ex))
     end
     return :($proj($summed_∂_mul_Δs))
 end
