@@ -61,6 +61,10 @@ The result of `f(x₁, x₂, ...)` is automatically bound to `Ω`. This
 allows the primal result to be conveniently referenced (as `Ω`) within the
 derivative/setup expressions.
 
+Zero (co)tangents are treated as strong zeros: their product with a partial derivative is
+zero even if the partial derivative is not finite. E.g., with `@scalar_rule sqrt(x) inv(2Ω)`,
+`frule((NoTangent(), 0.0), sqrt, 0.0) == (0.0, 0.0)`.
+
 This macro assumes complex functions are holomorphic. In general, for non-holomorphic
 functions, the `frule` and `rrule` must be defined manually.
 
@@ -309,12 +313,13 @@ function propagation_expr(Δs, ∂s, _conj=false, proj=identity)
         end
     end
 
-    # Apply `muladd` iteratively.
+    # Apply `strong_muladd` iteratively.
     # Explicit multiplication is only performed for the first pair of partial and gradient.
     (∂s_1, Δs_1), _∂s_Δs_tail = Iterators.peel(zip(_∂s, Δs))
-    init_expr = :($∂s_1 * $Δs_1)
+    # Zero (co)tangents are strong zeros: avoids NaNs from non-finite partials
+    init_expr = :(strong_mul($∂s_1, $Δs_1))
     summed_∂_mul_Δs = foldl(_∂s_Δs_tail; init=init_expr) do ex, (∂s_i, Δs_i)
-        :(muladd($∂s_i, $Δs_i, $ex))
+        return :(strong_muladd($∂s_i, $Δs_i, $ex))
     end
     return :($proj($summed_∂_mul_Δs))
 end
@@ -648,3 +653,41 @@ function _constrain_and_name(arg::Expr, _)
     return error("malformed arguments: $arg")
 end
 _constrain_and_name(name::Symbol, constraint) = Expr(:(::), name, constraint)  # add type
+
+"""
+    strong_mul(x, y)
+
+Compute `x * y`, treating a zero `y` as a strong zero: the result is zero even if `x` is not
+finite.
+"""
+function strong_mul(x, y)
+    # `*` already handles non-`Number` partials (without unthunking `y`)
+    x isa Number || return x * y
+    y = unthunk(y)
+    return _strong_zero_partial(x, y) * y
+end
+
+"""
+    strong_muladd(x, y, z)
+
+Compute `muladd(x, y, z)`, treating a zero `y` as a strong zero: the product is zero even if
+`x` is not finite.
+"""
+function strong_muladd(x, y, z)
+    x isa Number || return muladd(x, y, z)
+    y = unthunk(y)
+    return muladd(_strong_zero_partial(x, y), y, z)
+end
+
+# Partial `x`, or `zero(x)` if `y` is zero
+# (selecting before multiplying needs only a single, e.g., complex, multiplication)
+@inline function _strong_zero_partial(x, y)
+    y_iszero = y isa Number && iszero(y)
+    if isbitstype(typeof(x))
+        # Branch-free selection: keeps loops over (co)tangents vectorizable
+        return ifelse(y_iszero, zero(x), x)
+    else
+        # Compute `zero(x)` only if needed: it allocates for, e.g., `BigFloat`
+        return y_iszero ? zero(x) : x
+    end
+end

@@ -262,6 +262,52 @@ end
         end
     end
 
+    @testset "strong_mul and strong_muladd" begin
+        strong_mul = ChainRulesCore.strong_mul
+        strong_muladd = ChainRulesCore.strong_muladd
+        ni = @not_implemented("not implemented!")
+        xs = (5, randn(Float32), randn(), randn(ComplexF64), big(randn()))
+        nonfinite_xs = (Inf32, -Inf, NaN, complex(Inf, 1.0), big(Inf))
+        ys = (3, randn(Float32), randn(), randn(ComplexF64), big(randn()), @thunk(2.0))
+        zero_ys = (0, 0.0f0, 0.0, 0.0im, big(0.0), @thunk(0.0), ZeroTangent(), NoTangent())
+        zs = (7, randn(), randn(ComplexF64), ZeroTangent())
+
+        # nonzero `y`: same as `*` and `muladd`
+        for x in xs, y in ys
+            @test @inferred(strong_mul(x, y)) == x * unthunk(y)
+            for z in zs
+                @test @inferred(strong_muladd(x, y, z)) ≈ muladd(x, unthunk(y), z)
+            end
+        end
+
+        # zero `y`: same as if `x` were zero, even if `x` is not finite
+        for x in (xs..., nonfinite_xs...), y in zero_ys
+            @test @inferred(strong_mul(x, y)) == zero(x) * unthunk(y)
+            for z in zs
+                @test @inferred(strong_muladd(x, y, z)) == muladd(zero(x), unthunk(y), z)
+            end
+        end
+
+        # non-`Number` `x` or `NotImplemented` `y`: same as `*` and `muladd`
+        for (x, y) in Iterators.flatten((
+            Iterators.product((ZeroTangent(), NoTangent(), ni), (ys..., zero_ys..., ni)),
+            Iterators.product(xs, (ni,)),
+        ))
+            @test @inferred(strong_mul(x, y)) == x * y
+            for z in zs
+                @test @inferred(strong_muladd(x, y, z)) == muladd(x, y, z)
+            end
+        end
+
+        # thunks are not evaluated for non-`Number` `x`
+        nevaluated = Ref(0)
+        for x in (ZeroTangent(), NoTangent(), ni)
+            strong_mul(x, @thunk((nevaluated[] += 1; 0.0)))
+            strong_muladd(x, @thunk((nevaluated[] += 1; 0.0)), 1.0)
+        end
+        @test nevaluated[] == 0
+    end
+
     @testset "@scalar_rule" begin
         @testset "@scalar_rule with multiple output" begin
             simo(x) = (x, 2x)
@@ -292,6 +338,79 @@ end
 
             @test (NoTangent(), 1.0 + 0.0im) === rrule(make_imaginary, 2.0im)[2](1.0 * im)
             @test (NoTangent(), 0.0 - 1.0im) === rrule(make_imaginary, 2.0im)[2](1.0)
+        end
+
+        @testset "@scalar_rule strong zero (co)tangents" begin
+            suminv(x, y) = inv(x) + inv(y)
+            @scalar_rule suminv(x, y) (-(inv(x)^2), -(inv(y)^2))
+
+            @test @inferred(frule((NoTangent(), 1.0, 1.0), suminv, 0.0, 1.0)) ===
+                (Inf, -Inf)
+            @test @inferred(frule((NoTangent(), ZeroTangent(), 1.0), suminv, 0.0, 1.0)) ===
+                (Inf, -1.0)
+            @test @inferred(frule((NoTangent(), NoTangent(), 1.0), suminv, 0.0, 1.0)) ===
+                (Inf, -1.0)
+            @test @inferred(frule((NoTangent(), 0.0, 1.0), suminv, 0.0, 1.0)) ===
+                (Inf, -1.0)
+
+            @test @inferred(frule((NoTangent(), 1.0, 1.0), suminv, 1.0, 0.0)) ===
+                (Inf, -Inf)
+            @test @inferred(frule((NoTangent(), 1.0, ZeroTangent()), suminv, 1.0, 0.0)) ===
+                (Inf, -1.0)
+            @test @inferred(frule((NoTangent(), 1.0, NoTangent()), suminv, 1.0, 0.0)) ===
+                (Inf, -1.0)
+            @test @inferred(frule((NoTangent(), 1.0, 0.0), suminv, 1.0, 0.0)) ===
+                (Inf, -1.0)
+
+            @test @inferred(rrule(suminv, 0.0, 1.0)[2](1.0)) === (NoTangent(), -Inf, -1.0)
+            @test @inferred(rrule(suminv, 0.0, 1.0)[2](ZeroTangent())) ===
+                (NoTangent(), ZeroTangent(), ZeroTangent())
+            @test @inferred(rrule(suminv, 0.0, 1.0)[2](NoTangent())) ===
+                (NoTangent(), NoTangent(), NoTangent())
+            @test @inferred(rrule(suminv, 0.0, 1.0)[2](0.0)) === (NoTangent(), 0.0, 0.0)
+
+            @test @inferred(rrule(suminv, 1.0, 0.0)[2](1.0)) === (NoTangent(), -1.0, -Inf)
+            @test @inferred(rrule(suminv, 1.0, 0.0)[2](ZeroTangent())) ===
+                (NoTangent(), ZeroTangent(), ZeroTangent())
+            @test @inferred(rrule(suminv, 1.0, 0.0)[2](NoTangent())) ===
+                (NoTangent(), NoTangent(), NoTangent())
+            @test @inferred(rrule(suminv, 1.0, 0.0)[2](0.0)) === (NoTangent(), 0.0, 0.0)
+
+            t = @thunk(0.0)
+            @test @inferred(frule((NoTangent(), t, 1.0), suminv, 0.0, 1.0)) === (Inf, -1.0)
+            @test @inferred(frule((NoTangent(), 1.0, t), suminv, 1.0, 0.0)) === (Inf, -1.0)
+            @test @inferred(rrule(suminv, 0.0, 1.0)[2](t)) === (NoTangent(), 0.0, 0.0)
+            @test @inferred(rrule(suminv, 1.0, 0.0)[2](t)) === (NoTangent(), 0.0, 0.0)
+
+            ni = @not_implemented("not implemented!")
+            @test frule((NoTangent(), ni, 1.0), suminv, 0.0, 1.0) === (Inf, ni)
+            @test frule((NoTangent(), 1.0, ni), suminv, 1.0, 0.0) === (Inf, ni)
+            @test rrule(suminv, 0.0, 1.0)[2](ni) === (NoTangent(), ni, ni)
+            @test rrule(suminv, 1.0, 0.0)[2](ni) === (NoTangent(), ni, ni)
+        end
+
+        @testset "@scalar_rule with NotImplemented partial" begin
+            mulni(n, x) = n * x
+            @scalar_rule mulni(n, x) (@not_implemented("n"), n)
+
+            @test frule((NoTangent(), 1.0, 1.0), mulni, 2.0, 3.0)[2] isa
+                ChainRulesCore.NotImplemented
+            @test frule((NoTangent(), 0.0, 1.0), mulni, 2.0, 3.0)[2] isa
+                ChainRulesCore.NotImplemented
+            @test @inferred(frule((NoTangent(), ZeroTangent(), 1.0), mulni, 2.0, 3.0)) ===
+                (6.0, 2.0)
+            @test @inferred(frule((NoTangent(), NoTangent(), 1.0), mulni, 2.0, 3.0)) ===
+                (6.0, 2.0)
+
+            for Δ in (1.0, 0.0)
+                _, ∂n, ∂x = rrule(mulni, 2.0, 3.0)[2](Δ)
+                @test ∂n isa ChainRulesCore.NotImplemented
+                @test ∂x === 2.0 * Δ
+            end
+            @test @inferred(rrule(mulni, 2.0, 3.0)[2](ZeroTangent())) ===
+                (NoTangent(), ZeroTangent(), ZeroTangent())
+            @test @inferred(rrule(mulni, 2.0, 3.0)[2](NoTangent())) ===
+                (NoTangent(), NoTangent(), NoTangent())
         end
 
         @testset "Regression tests against #276 and #265" begin
