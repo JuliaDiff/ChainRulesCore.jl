@@ -664,8 +664,7 @@ function strong_mul(x, y)
     # `*` already handles non-`Number` partials (without unthunking `y`)
     x isa Number || return x * y
     y = unthunk(y)
-    # Select the partial before multiplying: a single (e.g., complex) multiplication
-    return (y isa Number && iszero(y) ? zero(x) : x) * y
+    return _strong_zero_partial(x, y) * y
 end
 
 """
@@ -677,5 +676,18 @@ Compute `muladd(x, y, z)`, treating a zero `y` as a strong zero: the product is 
 function strong_muladd(x, y, z)
     x isa Number || return muladd(x, y, z)
     y = unthunk(y)
-    return muladd(y isa Number && iszero(y) ? zero(x) : x, y, z)
+    return muladd(_strong_zero_partial(x, y), y, z)
+end
+
+# Partial `x`, or `zero(x)` if `y` is zero
+# (selecting before multiplying needs only a single, e.g., complex, multiplication)
+@inline function _strong_zero_partial(x, y)
+    y_iszero = y isa Number && iszero(y)
+    if isbitstype(typeof(x))
+        # Branch-free selection: keeps loops over (co)tangents vectorizable
+        return ifelse(y_iszero, zero(x), x)
+    else
+        # Compute `zero(x)` only if needed: it allocates for, e.g., `BigFloat`
+        return y_iszero ? zero(x) : x
+    end
 end
