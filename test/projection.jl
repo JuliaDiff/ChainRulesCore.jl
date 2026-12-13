@@ -418,6 +418,33 @@ struct NoSuperType end
         om = pm(ones(Int, 10, 10))
         @test nnz(om) == nnz(m)
 
+        # Keep both the primal and partial of a higher-order tangent.
+        pattern = sparse([2, 1], [1, 3], Float32[1, 2], 2, 3)
+        duals = reshape([Dual(Float32(i), Float32(10i)) for i in 1:6], 2, 3)
+        for dx in (duals, sparse(duals))
+            projected = ProjectTo(pattern)(dx)
+            @test eltype(projected) === Dual{Float32}
+            @test SparseArrays.getcolptr(projected) == SparseArrays.getcolptr(pattern)
+            @test rowvals(projected) == rowvals(pattern)
+            @test nonzeros(projected) == [duals[2, 1], duals[1, 3]]
+        end
+
+        p_empty = ProjectTo(spzeros(Float32, 2, 3))
+        for dx in (duals, Matrix{Real}(duals))
+            projected = p_empty(dx)
+            @test size(projected) == size(pattern)
+            @test iszero(nnz(projected))
+            # Same element type as for dense arrays
+            @test eltype(projected) === eltype(ProjectTo(zeros(Float32, 0))(similar(dx, 0)))
+        end
+
+        @test eltype(ProjectTo(pattern)(Matrix{Real}(duals))) === Dual{Float32}
+        mixed = Matrix{Real}(duals)
+        mixed[2, 1] = 1.0
+        vals = nonzeros(ProjectTo(pattern)(mixed))
+        @test vals[1] === 1.0f0
+        @test vals[2] === duals[1, 3]
+
         m2 = sprand(10, 10, 0.5)
         @test pm(m2) == pm(collect(m2))
 
