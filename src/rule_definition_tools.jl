@@ -61,6 +61,10 @@ The result of `f(x₁, x₂, ...)` is automatically bound to `Ω`. This
 allows the primal result to be conveniently referenced (as `Ω`) within the
 derivative/setup expressions.
 
+Zero (co)tangents are treated as strong zeros: their product with a partial derivative is
+zero even if the partial derivative is not finite. E.g., with `@scalar_rule sqrt(x) inv(2Ω)`,
+`frule((NoTangent(), 0.0), sqrt, 0.0) == (0.0, 0.0)`.
+
 This macro assumes complex functions are holomorphic. In general, for non-holomorphic
 functions, the `frule` and `rrule` must be defined manually.
 
@@ -312,8 +316,7 @@ function propagation_expr(Δs, ∂s, _conj=false, proj=identity)
     # Apply `strong_muladd` iteratively.
     # Explicit multiplication is only performed for the first pair of partial and gradient.
     (∂s_1, Δs_1), _∂s_Δs_tail = Iterators.peel(zip(_∂s, Δs))
-    # zero gradients are treated as hard zeros. This avoids propagation of NaNs when
-    # partials are non-finite
+    # Zero (co)tangents are strong zeros: avoids NaNs from non-finite partials
     init_expr = :(strong_mul($∂s_1, $Δs_1))
     summed_∂_mul_Δs = foldl(_∂s_Δs_tail; init=init_expr) do ex, (∂s_i, Δs_i)
         :(strong_muladd($∂s_i, $Δs_i, $ex))
@@ -654,22 +657,24 @@ _constrain_and_name(name::Symbol, constraint) = Expr(:(::), name, constraint)  #
 """
     strong_mul(x, y)
 
-Multiply `x` and `y`. If `iszero(y)`, treat `y` as a hard zero even for non-finite `x`.
+Compute `x * y`, treating a zero `y` as a strong zero: the result is zero even if `x` is not
+finite.
 """
-strong_mul(x, y) = ifelse(iszero(y), zero(x), x) * y
+function strong_mul(x, y)
+    # `*` already handles non-`Number` partials (without unthunking `y`)
+    x isa Number || return x * y
+    y = unthunk(y)
+    return y isa Number && iszero(y) ? zero(x) * y : x * y
+end
 
 """
     strong_muladd(x, y, z)
 
-Multiply `x` and `y` and add to `z`. If `iszero(y)`, treat `y` as a hard zero even for
-non-finite `x`.
+Compute `muladd(x, y, z)`, treating a zero `y` as a strong zero: the product is zero even if
+`x` is not finite.
 """
-strong_muladd(x, y, z) = muladd(ifelse(iszero(y), zero(x), x), y, z)
-
-# slightly faster for BigFloats
-strong_mul(x::BigFloat, y::BigFloat) = (iszero(y) ? zero(x) : x) * y
-strong_muladd(x::BigFloat, y::BigFloat, z) = muladd((iszero(y) ? zero(x) : x), y, z)
-
-# avoid raising errors for NotImplemented
-strong_mul(x::NotImplemented, y) = (iszero(y) ? zero(x) : x) * y
-strong_muladd(x::NotImplemented, y, z) = muladd((iszero(y) ? zero(x) : x), y, z)
+function strong_muladd(x, y, z)
+    x isa Number || return muladd(x, y, z)
+    y = unthunk(y)
+    return y isa Number && iszero(y) ? muladd(zero(x), y, z) : muladd(x, y, z)
+end
