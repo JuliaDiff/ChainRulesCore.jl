@@ -142,13 +142,12 @@ end
 Define a [`Thunk`](@ref) wrapping the `expr`, to lazily defer its evaluation.
 """
 macro thunk(body)
-    # Basically `:(Thunk(() -> $(esc(body))))` but use the location where it is defined.
-    # so we get useful stack traces if it errors.
+    # Use the call site for stack traces.
     func = Expr(:->, Expr(:tuple), Expr(:block, __source__, body))
+    # Keep locals and `return` inside the closure even during higher-order AD.
     return quote
-        _usethunks() ?
-            Thunk($(esc(func))) :
-            $(esc(body))
+        local f = $(esc(func))
+        _usethunks() ? Thunk(f) : f()
     end
 end
 

@@ -1,3 +1,11 @@
+# Give the @thunk expansion the value of _usethunks() under AD.
+macro eager_thunk(body)
+    return quote
+        local _usethunks = Returns(first(rrule(ChainRulesCore._usethunks)))
+        $(ChainRulesCore.var"@thunk"(__source__, __module__, body))
+    end
+end
+
 @testset "Thunk" begin
     MutateThunkException = ChainRulesCore.MutateThunkException
 
@@ -36,6 +44,27 @@
     @testset "unthunk" begin
         @test unthunk(@thunk(3)) == 3
         @test unthunk(@thunk(@thunk(3))) isa Thunk
+    end
+
+    @testset "local variables in @thunk (#684)" begin
+        x = 2
+        t = @thunk begin
+            tmp = x + 1
+            tmp
+        end
+        @test @inferred(unthunk(t)) === 3
+        @test !@isdefined(tmp)
+    end
+
+    @testset "early return in an eager @thunk" begin
+        function f(x)
+            t = @eager_thunk begin
+                return x * x
+            end
+            return 3 * unthunk(t)
+        end
+        @test @eager_thunk(3) === 3
+        @test f(2.0) == 12.0
     end
 
     @testset "erroring thunks should include the source in the backtrack" begin
