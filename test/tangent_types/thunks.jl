@@ -38,6 +38,16 @@
         @test unthunk(@thunk(@thunk(3))) isa Thunk
     end
 
+    @testset "local variables in @thunk (#684)" begin
+        x = 2
+        t = @thunk begin
+            tmp = x + 1
+            tmp
+        end
+        @test @inferred(unthunk(t)) === 3
+        @test !@isdefined(tmp)
+    end
+
     @testset "erroring thunks should include the source in the backtrack" begin
         expected_line = (@__LINE__) + 2  # for testing it is at right place
         try
