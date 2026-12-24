@@ -70,7 +70,8 @@ function (project::ProjectTo{SparseMatrixCSC})(dx::AbstractArray)
         end
         reshape(dx, project.axes)
     end
-    nzval = Vector{project_type(project.element)}(undef, length(project.rowval))
+    T = Base.promote_op(project.element, eltype(dy))
+    nzval = Vector{T}(undef, length(project.rowval))
     k = 0
     for col in project.axes[2]
         for i in project.nzranges[col]
@@ -78,6 +79,11 @@ function (project::ProjectTo{SparseMatrixCSC})(dx::AbstractArray)
             val = dy[row, col]
             nzval[k += 1] = project.element(val)
         end
+    end
+    if !isconcretetype(T)
+        # Narrow abstract element types using the values actually projected.
+        nzval =
+            isempty(nzval) ? Vector{project_type(project.element)}() : map(identity, nzval)
     end
     m, n = map(length, project.axes)
     return SparseMatrixCSC(m, n, project.colptr, project.rowval, nzval)
