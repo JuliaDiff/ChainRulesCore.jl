@@ -306,6 +306,20 @@ end
             strong_muladd(x, @thunk((nevaluated[] += 1; 0.0)), 1.0)
         end
         @test nevaluated[] == 0
+
+        # nested AD: a zero `y` still has the derivative `x` (#734)
+        for x in (2.0, 2.0 + 1.0im), y in (0.0, 3.0)
+            _strong_mul = ChainRulesCore._strong_mul
+            _strong_muladd = ChainRulesCore._strong_muladd
+            Δx, Δy, Δz = 5.0, 7.0, 11.0
+            @test @inferred(frule((NoTangent(), Δx, Δy), _strong_mul, x, y)) ==
+                (x * y, y * Δx + x * Δy)
+            @test @inferred(rrule(_strong_mul, x, y)[2](1.0)) == (NoTangent(), y, real(x))
+            @test @inferred(frule((NoTangent(), Δx, Δy, Δz), _strong_muladd, x, y, 1.0)) ==
+                (x * y + 1, y * Δx + x * Δy + Δz)
+            @test @inferred(rrule(_strong_muladd, x, y, 1.0)[2](1.0)) ==
+                (NoTangent(), y, real(x), 1.0)
+        end
     end
 
     @testset "@scalar_rule" begin

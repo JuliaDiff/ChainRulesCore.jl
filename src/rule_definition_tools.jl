@@ -663,9 +663,9 @@ finite.
 function strong_mul(x, y)
     # `*` already handles non-`Number` partials (without unthunking `y`)
     x isa Number || return x * y
-    y = unthunk(y)
-    return _strong_zero_partial(x, y) * y
+    return _strong_mul(x, unthunk(y))
 end
+_strong_mul(x, y) = _strong_zero_partial(x, y) * y
 
 """
     strong_muladd(x, y, z)
@@ -675,9 +675,10 @@ Compute `muladd(x, y, z)`, treating a zero `y` as a strong zero: the product is 
 """
 function strong_muladd(x, y, z)
     x isa Number || return muladd(x, y, z)
-    y = unthunk(y)
-    return muladd(_strong_zero_partial(x, y), y, z)
+    return _strong_muladd(x, unthunk(y), z)
 end
+_strong_muladd(x, y, z) = muladd(_strong_zero_partial(x, y), y, z)
+_strong_muladd(x::Number, y::Number, ::AbstractZero) = _strong_mul(x, y)
 
 # Partial `x`, or `zero(x)` if `y` is zero
 # (selecting before multiplying needs only a single, e.g., complex, multiplication)
@@ -691,3 +692,8 @@ end
         return y_iszero ? zero(x) : x
     end
 end
+
+# Nested AD: the derivative in `y` is `x` also at `y == 0`, where AD would see the constant
+# `zero(x)` selected by `_strong_zero_partial`.
+@scalar_rule _strong_mul(x, y) (y, x)
+@scalar_rule _strong_muladd(x, y, z) (y, x, true)
