@@ -32,6 +32,9 @@ For `Tangent`s of `Tuple`s, `iterate` and `getindex` are overloaded to behave si
 to for a tuple.
 For `Tangent`s of `struct`s, `getproperty` is overloaded to allow for accessing values
 via `tangent.fieldname`.
+Indexing and property access unthunk the selected field. Iteration and positional
+destructuring may return thunks, so use indexing or property access when a rule
+needs the value of a field.
 Any fields not explicitly present in the `Tangent` are treated as being set to `ZeroTangent()`.
 To make a `Tangent` have all the fields of the primal the [`canonicalize`](@ref)
 function is provided.

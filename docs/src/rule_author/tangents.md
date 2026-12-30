@@ -28,3 +28,22 @@ Not all tangents need to subtype the AbstractTangent type -- in fact most don't:
  - [`Tangent{P}`](@ref Tangent): this is the tangent for tuples and  structs. Use it like a `Tuple` or `NamedTuple`. The type parameter `P` is for the primal type.
  - [`Thunk`](@ref): this is a deferred computation. A thunk is a [word for a zero argument closure](https://en.wikipedia.org/wiki/Thunk). A computation wrapped in a `@thunk` doesn't get evaluated until [`unthunk`](@ref) is called on the thunk. `unthunk` is a no-op on non-thunked inputs.
  - [`InplaceableThunk`](@ref): it is like a `Thunk` but it can do in-place `add!` which allows for avoiding allocation during gradient accumulation.
+
+## Accessing fields of a `Tangent`
+
+Indexing a `Tangent` or reading one of its properties calls `unthunk` on the
+selected field. Iteration and positional destructuring can return thunks from
+the backing tuple or named tuple. This keeps unused fields from being computed.
+
+When a rule needs one field, access it directly or call `unthunk` on that field:
+
+```julia
+using ChainRulesCore
+
+t = Tangent{Tuple{Float64,Vector{Float64}}}(1.0, @thunk([2.0]))
+values = t[2]
+```
+
+For a named field, use `t.fieldname` or property destructuring such as
+`(; fieldname) = t`. Calling `unthunk` on the whole tangent does not unthunk
+its fields.
