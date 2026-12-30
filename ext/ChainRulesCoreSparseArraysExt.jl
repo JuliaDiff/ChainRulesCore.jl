@@ -7,6 +7,9 @@ using SparseArrays: SparseVector, SparseMatrixCSC, nzrange, rowvals
 ChainRulesCore.is_inplaceable_destination(::SparseVector) = true
 ChainRulesCore.is_inplaceable_destination(::SparseMatrixCSC) = true
 
+ChainRulesCore.ProjectTo(::SparseVector{Bool}) = ProjectTo{NoTangent}()
+ChainRulesCore.ProjectTo(::SparseMatrixCSC{Bool}) = ProjectTo{NoTangent}()
+
 # Word from on high is that we should regard all un-stored values of sparse arrays as
 # structural zeros. Thus ProjectTo needs to store nzind, and get only those.
 # This implementation very naiive, can probably be made more efficient.

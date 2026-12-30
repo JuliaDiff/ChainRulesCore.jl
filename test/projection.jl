@@ -396,6 +396,12 @@ struct NoSuperType end
     #####
 
     @testset "SparseArrays" begin
+        for x in (sparse([true, false]), spdiagm([true, false]))
+            project = ProjectTo(x)
+            @test project isa ProjectTo{NoTangent}
+            @test project(ones(size(x))) === NoTangent()
+        end
+
         # vector
         v = sprand(30, 0.3)
         pv = ProjectTo(v)
